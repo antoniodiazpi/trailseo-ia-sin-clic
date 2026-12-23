@@ -72,8 +72,8 @@ class TISC_Admin {
 		if ( ! preg_match( '/\.apps\.googleusercontent\.com$/', $id ) ) {
 			self::back( array( 'tab' => 'conexion' ), 'El ID de cliente debe acabar en .apps.googleusercontent.com.', 'error' );
 		}
-		if ( ! $secret && ! TISC_Google::has_client() ) {
-			self::back( array( 'tab' => 'conexion' ), 'Falta el secreto de cliente.', 'error' );
+		if ( ! $secret && ( ! TISC_Google::has_client() || TISC_Google::settings()['client_id'] !== $id ) ) {
+			self::back( array( 'tab' => 'conexion' ), 'Falta el secreto de ese cliente.', 'error' );
 		}
 		TISC_Google::save_client( $id, $secret );
 		self::back( array( 'tab' => 'conexion' ), 'Credenciales guardadas. Ya puedes conectar.' );
@@ -81,10 +81,14 @@ class TISC_Admin {
 
 	public static function do_connect() {
 		self::guard( 'connect' );
-		if ( ! TISC_Google::has_client() ) {
+		$mode = 'propio' === self::get( 'modo' ) ? 'propio' : 'trailseo';
+		if ( 'propio' === $mode && ! TISC_Google::has_client() ) {
 			self::back( array( 'tab' => 'conexion' ), 'Guarda antes el ID y el secreto de cliente.', 'error' );
 		}
-		wp_redirect( TISC_Google::auth_url() ); // phpcs:ignore WordPress.Security.SafeRedirect
+		if ( 'trailseo' === $mode && ! TISC_Google::connector_ready() ) {
+			self::back( array( 'tab' => 'conexion' ), 'La conexión en un clic no está disponible ahora mismo. Prueba más tarde, sube un archivo exportado o usa tus propias credenciales.', 'error' );
+		}
+		wp_redirect( TISC_Google::auth_url( $mode ) ); // phpcs:ignore WordPress.Security.SafeRedirect
 		exit;
 	}
 
@@ -95,13 +99,13 @@ class TISC_Admin {
 			self::back( array( 'tab' => 'conexion' ), 'No se ha completado la conexión con Google.', 'error' );
 		}
 		$r = TISC_Google::finish_auth( self::get( 'code' ), self::get( 'state' ) );
-		self::back( is_wp_error( $r ) ? array( 'tab' => 'conexion' ) : array(), is_wp_error( $r ) ? $r : 'Search Console conectado. Elige una propiedad.' );
+		self::back( is_wp_error( $r ) ? array( 'tab' => 'conexion' ) : array(), is_wp_error( $r ) ? $r : 'Search Console conectado. Ya puedes analizar.' );
 	}
 
 	public static function do_disconnect() {
 		self::guard( 'disconnect' );
 		TISC_Google::disconnect();
-		self::back( array( 'tab' => 'conexion' ), 'Search Console desconectado.' );
+		self::back( array( 'tab' => 'conexion' ), 'Search Console desconectado de esta web. Para retirar también el permiso en Google, hazlo en myaccount.google.com/connections: dejarán de funcionar todas las webs que usen la misma app.' );
 	}
 
 	private static function options() {
@@ -124,7 +128,9 @@ class TISC_Admin {
 	public static function do_run_api() {
 		self::guard( 'run_api' );
 		wp_raise_memory_limit( 'admin' );
-		set_time_limit( 300 );
+		if ( function_exists( 'set_time_limit' ) ) { // Algunos servidores la desactivan.
+			set_time_limit( 300 );
+		}
 		$site  = self::post( 'site' );
 		$sites = TISC_Google::sites();
 		if ( is_wp_error( $sites ) ) {
@@ -301,6 +307,14 @@ class TISC_Admin {
 		echo '</div>';
 	}
 
+	private static function connect_button( $label = 'Conectar con Google' ) {
+		printf(
+			'<p><a class="button button-primary button-hero" href="%s">%s</a></p><p class="description">Eliges tu cuenta en Google, aceptas y vuelves aquí. Solo lectura. El permiso pasa por trailseo.com, que no lo guarda, y queda cifrado en tu web.</p>',
+			esc_url( self::action_url( 'connect' ) ),
+			esc_html( $label )
+		);
+	}
+
 	private static function common_fields( $p ) {
 		?>
 		<details>
@@ -320,21 +334,24 @@ class TISC_Admin {
 		echo '<div class="tisc-cols"><section class="tisc-box"><h2>Desde Search Console</h2>';
 		if ( ! TISC_Google::is_connected() ) {
 			echo '<p>Lee todas las páginas, sin el tope de 1.000 filas, y añade el CTR fuera de la IA.</p>';
-			printf( '<p><a class="button button-primary" href="%s">Conectar Search Console</a></p>', esc_url( self::url( array( 'tab' => 'conexion' ) ) ) );
+			self::connect_button();
 		} else {
 			$sites = TISC_Google::sites();
 			if ( is_wp_error( $sites ) ) {
-				printf( '<p class="tisc-err">%s</p><p><a class="button" href="%s">Revisar la conexión</a></p>', esc_html( $sites->get_error_message() ), esc_url( self::url( array( 'tab' => 'conexion' ) ) ) );
+				printf( '<p class="tisc-err">%s</p>', esc_html( $sites->get_error_message() ) );
+				if ( 'tisc_grant' === $sites->get_error_code() && 'trailseo' === TISC_Google::settings()['mode'] ) {
+					self::connect_button( 'Conectar de nuevo' );
+				} else {
+					printf( '<p><a class="button" href="%s">Revisar la conexión</a></p>', esc_url( self::url( array( 'tab' => 'conexion' ) ) ) );
+				}
 			} elseif ( ! $sites ) {
 				echo '<p>La cuenta conectada no tiene propiedades verificadas.</p>';
 			} else {
 				self::form( 'run_api' );
 				echo '<p><label for="tisc-site">Propiedad</label><select name="site" id="tisc-site">';
-				$done = false;
+				$mine = TISC_Google::own_site( $sites );
 				foreach ( $sites as $s ) {
-					$mine = ! $done && TISC_Analyzer::is_local( preg_replace( '/^sc-domain:/', 'https://', $s ) );
-					$done = $done || $mine;
-					printf( '<option value="%s"%s>%s</option>', esc_attr( $s ), selected( $mine, true, false ), esc_html( $s ) );
+					printf( '<option value="%s"%s>%s</option>', esc_attr( $s ), selected( $mine, $s, false ), esc_html( $s ) );
 				}
 				echo '</select></p>';
 				?>
@@ -389,11 +406,33 @@ class TISC_Admin {
 	}
 
 	private static function screen_connection() {
-		$s = TISC_Google::settings();
-		if ( TISC_Google::is_connected() ) {
-			printf( '<p class="tisc-lead">Search Console está conectado, solo con permiso de lectura.</p><p><a class="button" href="%s">Desconectar</a></p>', esc_url( self::action_url( 'disconnect' ) ) );
+		$s   = TISC_Google::settings();
+		$on  = TISC_Google::is_connected();
+		$own = $on && 'propio' === $s['mode'];
+		echo '<div class="tisc-cols"><section class="tisc-box"><h2>Search Console</h2>';
+		if ( $on ) {
+			printf(
+				'<p>Conectado%s, solo con permiso de lectura.</p><p><a class="button" href="%s">Conectar de nuevo o cambiar de cuenta</a> <a class="button" href="%s">Desconectar</a></p>',
+				$own ? ' con tus credenciales' : '',
+				esc_url( self::action_url( 'connect', $own ? array( 'modo' => 'propio' ) : array() ) ),
+				esc_url( self::action_url( 'disconnect' ) )
+			);
+		} else {
+			self::connect_button();
 		}
 		?>
+		</section><section class="tisc-box">
+			<h2>Enlaces dentro del plugin</h2>
+			<?php self::form( 'ctas' ); ?>
+				<p><label class="tisc-check"><input type="checkbox" name="vuela" value="1" <?php checked( TISC_Formats::show( 'vuela' ) ); ?>> Mostrar Vuela AI en los formatos de vídeo</label>
+				<span class="description">Son enlaces de afiliado de TrailSEO.</span></p>
+				<p><label class="tisc-check"><input type="checkbox" name="servicios" value="1" <?php checked( TISC_Formats::show( 'servicios' ) ); ?>> Mostrar los servicios de TrailSEO</label></p>
+				<p class="description">El plugin no envía datos de tu web a ninguno de los dos.</p>
+				<?php submit_button( 'Guardar', 'secondary' ); ?>
+			</form>
+		</section></div>
+		<details class="tisc-own"<?php echo $own || TISC_Google::has_client() ? ' open' : ''; ?>><summary>Avanzado: usar tus propias credenciales de Google Cloud</summary>
+		<p>Con esta opción el permiso no pasa por trailseo.com. Lleva unos minutos y no hace falta si has conectado con el botón.</p>
 		<div class="tisc-cols"><section class="tisc-box">
 			<h2>1. Crea el acceso en Google Cloud</h2>
 			<ol>
@@ -413,20 +452,11 @@ class TISC_Admin {
 				<?php submit_button( 'Guardar credenciales', TISC_Google::has_client() ? 'secondary' : 'primary' ); ?>
 			</form>
 			<?php
-			if ( TISC_Google::has_client() && ! TISC_Google::is_connected() ) {
-				printf( '<p><a class="button button-primary" href="%s">Conectar con Google</a></p>', esc_url( self::action_url( 'connect' ) ) );
+			if ( TISC_Google::has_client() && ! $own ) {
+				printf( '<p><a class="button" href="%s">Conectar con estas credenciales</a></p>', esc_url( self::action_url( 'connect', array( 'modo' => 'propio' ) ) ) );
 			}
 			?>
-		</section><section class="tisc-box">
-			<h2>Enlaces dentro del plugin</h2>
-			<?php self::form( 'ctas' ); ?>
-				<p><label class="tisc-check"><input type="checkbox" name="vuela" value="1" <?php checked( TISC_Formats::show( 'vuela' ) ); ?>> Mostrar Vuela AI en los formatos de vídeo</label>
-				<span class="description">Son enlaces de afiliado de TrailSEO.</span></p>
-				<p><label class="tisc-check"><input type="checkbox" name="servicios" value="1" <?php checked( TISC_Formats::show( 'servicios' ) ); ?>> Mostrar los servicios de TrailSEO</label></p>
-				<p class="description">El plugin no envía datos de tu web a ninguno de los dos.</p>
-				<?php submit_button( 'Guardar', 'secondary' ); ?>
-			</form>
-		</section></div>
+		</section></div></details>
 		<?php
 	}
 

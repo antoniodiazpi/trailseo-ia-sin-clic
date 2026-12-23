@@ -1,3 +1,4 @@
+.tisc-own{max-width:1080px}
 .tisc-lead{font-size:14px;max-width:720px;margin:16px 0}
 .tisc-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;max-width:1080px;margin:16px 0 28px}
 .tisc-box{background:#fff;border:1px solid #c3c4c7;padding:4px 20px 12px}
