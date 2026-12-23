@@ -9,7 +9,7 @@ function tisc_uninstall_site() {
 	foreach ( array( 'tisc_index', 'tisc_google', 'tisc_vuela', 'tisc_servicios' ) as $option ) {
 		delete_option( $option );
 	}
-	foreach ( array( 'tisc_token', 'tisc_sites', 'tisc_connector' ) as $transient ) {
+	foreach ( array( 'tisc_token', 'tisc_sites' ) as $transient ) {
 		delete_transient( $transient );
 	}
 }

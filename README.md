@@ -6,7 +6,7 @@ Plugin gratuito de WordPress que encuentra las páginas que la IA de Google ense
 
 ## Qué hace
 
-- Lee el informe de IA generativa de Search Console, conectando tu cuenta en un clic o subiendo la exportación (CSV, ZIP o Excel).
+- Lee el listado de IA generativa que exportas de Search Console (Excel, CSV o ZIP). La pantalla explica cómo sacarlo.
 - Separa las páginas sin clics y con CTR bajo, y calcula cuántos clics le faltan a cada una.
 - Compara el CTR en la IA por tipo de contenido.
 - Prepara once textos por página: encargo de mejora, siete guiones de vídeo, carrusel, publicación y newsletter.
@@ -22,7 +22,7 @@ WordPress te avisará en la pantalla de Plugins cuando haya una versión nueva.
 
 ## Privacidad y afiliación
 
-El plugin se comunica con Google, si conectas Search Console, y con GitHub, para saber si hay versión nueva. La conexión en un clic pasa además por un conector en trailseo.com, que tramita el permiso y no lo guarda. Los datos de Search Console no pasan por él. Si prefieres evitarlo, puedes usar tus propias credenciales de Google Cloud. En los formatos de vídeo hay un enlace de afiliado a Vuela AI, por el que TrailSEO puede recibir una comisión, y también un enlace a los servicios de TrailSEO. Los dos se pueden ocultar en **Conexión**.
+Los listados que subes no salen de tu web. El plugin solo se comunica con GitHub, para saber si hay versión nueva. En los formatos de vídeo hay un enlace de afiliado a Vuela AI, por el que TrailSEO puede recibir una comisión, y también un enlace a los servicios de TrailSEO. Los dos se pueden ocultar en la pantalla inicial.
 
 ## Créditos
 

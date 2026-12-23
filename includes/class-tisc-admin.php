@@ -10,7 +10,7 @@ class TISC_Admin {
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
-		foreach ( array( 'client', 'connect', 'disconnect', 'oauth', 'run_api', 'run_file', 'csv', 'delete', 'ctas' ) as $a ) {
+		foreach ( array( 'run_file', 'csv', 'delete', 'ctas' ) as $a ) {
 			add_action( 'admin_post_tisc_' . $a, array( __CLASS__, 'do_' . $a ) );
 		}
 	}
@@ -65,104 +65,10 @@ class TISC_Admin {
 		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification
 	}
 
-	public static function do_client() {
-		self::guard( 'client' );
-		$id     = self::post( 'client_id' );
-		$secret = self::post( 'client_secret' );
-		if ( ! preg_match( '/\.apps\.googleusercontent\.com$/', $id ) ) {
-			self::back( array( 'tab' => 'conexion' ), 'El ID de cliente debe acabar en .apps.googleusercontent.com.', 'error' );
-		}
-		if ( ! $secret && ( ! TISC_Google::has_client() || TISC_Google::settings()['client_id'] !== $id ) ) {
-			self::back( array( 'tab' => 'conexion' ), 'Falta el secreto de ese cliente.', 'error' );
-		}
-		TISC_Google::save_client( $id, $secret );
-		self::back( array( 'tab' => 'conexion' ), 'Credenciales guardadas. Ya puedes conectar.' );
-	}
-
-	public static function do_connect() {
-		self::guard( 'connect' );
-		$mode = 'propio' === self::get( 'modo' ) ? 'propio' : 'trailseo';
-		if ( 'propio' === $mode && ! TISC_Google::has_client() ) {
-			self::back( array( 'tab' => 'conexion' ), 'Guarda antes el ID y el secreto de cliente.', 'error' );
-		}
-		if ( 'trailseo' === $mode && ! TISC_Google::connector_ready() ) {
-			self::back( array( 'tab' => 'conexion' ), 'La conexión en un clic no está disponible ahora mismo. Prueba más tarde, sube un archivo exportado o usa tus propias credenciales.', 'error' );
-		}
-		wp_redirect( TISC_Google::auth_url( $mode ) ); // phpcs:ignore WordPress.Security.SafeRedirect
-		exit;
-	}
-
-	/** Vuelta de Google. La protege el parámetro state, no un nonce. */
-	public static function do_oauth() {
-		self::guard();
-		if ( self::get( 'error' ) || ! self::get( 'code' ) ) {
-			self::back( array( 'tab' => 'conexion' ), 'No se ha completado la conexión con Google.', 'error' );
-		}
-		$r = TISC_Google::finish_auth( self::get( 'code' ), self::get( 'state' ) );
-		self::back( is_wp_error( $r ) ? array( 'tab' => 'conexion' ) : array(), is_wp_error( $r ) ? $r : 'Search Console conectado. Ya puedes analizar.' );
-	}
-
-	public static function do_disconnect() {
-		self::guard( 'disconnect' );
-		TISC_Google::disconnect();
-		self::back( array( 'tab' => 'conexion' ), 'Search Console desconectado de esta web. Para retirar también el permiso en Google, hazlo en myaccount.google.com/connections: dejarán de funcionar todas las webs que usen la misma app.' );
-	}
-
 	private static function options() {
 		return array(
 			'min_impr' => max( 1, (int) self::post( 'min_impr' ) ),
 			'ref_ctr'  => min( 100, max( 0, (float) str_replace( ',', '.', self::post( 'ref_ctr' ) ) ) ),
-		);
-	}
-
-	private static function finish( $ai, $overall, $meta, $warnings ) {
-		$a = TISC_Analyzer::run( $ai, $overall, self::options() );
-		if ( ! $a['pages'] ) {
-			self::back( array(), 'No hay páginas con impresiones en respuestas de IA en estos datos.', 'warning' );
-		}
-		$a['warnings'] = array_merge( $warnings, $a['warnings'] );
-		$id            = TISC_Store::save( $meta + array( 'time' => time() ) + $a );
-		self::back( is_wp_error( $id ) ? array() : array( 'ver' => $id ), is_wp_error( $id ) ? $id : '' );
-	}
-
-	public static function do_run_api() {
-		self::guard( 'run_api' );
-		wp_raise_memory_limit( 'admin' );
-		if ( function_exists( 'set_time_limit' ) ) { // Algunos servidores la desactivan.
-			set_time_limit( 300 );
-		}
-		$site  = self::post( 'site' );
-		$sites = TISC_Google::sites();
-		if ( is_wp_error( $sites ) ) {
-			self::back( array(), $sites );
-		}
-		if ( ! in_array( $site, $sites, true ) ) {
-			self::back( array(), 'Elige una propiedad de la lista.', 'error' );
-		}
-		$type               = 'discover' === self::post( 'type' ) ? 'discover' : 'web';
-		list( $start, $end ) = TISC_Google::window( (int) self::post( 'days' ) );
-
-		$ai = TISC_Google::pages( $site, $start, $end, $type, 'generativeAi' );
-		if ( is_wp_error( $ai ) ) {
-			self::back( array(), $ai );
-		}
-		$warnings = array();
-		if ( ! $ai[1] ) {
-			$warnings[] = 'La propiedad tiene más páginas de las que se leen en un análisis (100.000). Faltan las que menos clics tienen.';
-		}
-		$overall = $ai[0] ? TISC_Google::pages( $site, $start, $end, $type, 'overall', $ai[0] ) : null;
-		if ( is_wp_error( $overall ) ) {
-			$warnings[] = 'No se han podido leer los datos generales, así que falta el CTR fuera de la IA. ' . $overall->get_error_message();
-			$overall    = null;
-		}
-		self::finish(
-			$ai[0],
-			$overall ? $overall[0] : null,
-			array(
-				'label' => preg_replace( '~^sc-domain:|^https?://|/$~', '', $site ) . ( 'discover' === $type ? ' (Discover)' : '' ),
-				'range' => wp_date( 'j M Y', strtotime( $start . ' 12:00 UTC' ) ) . ' – ' . wp_date( 'j M Y', strtotime( $end . ' 12:00 UTC' ) ),
-			),
-			$warnings
 		);
 	}
 
@@ -183,28 +89,29 @@ class TISC_Admin {
 		$ai  = self::upload( 'file_ai' );
 		$all = self::upload( 'file_all' );
 		if ( null === $ai ) {
-			self::back( array(), 'Falta el archivo del informe de IA generativa.', 'error' );
+			self::back( array(), 'Falta el listado de IA generativa.', 'error' );
 		}
 		if ( is_wp_error( $ai ) || is_wp_error( $all ) ) {
 			self::back( array(), is_wp_error( $ai ) ? $ai : $all );
 		}
 		if ( $ai['has_position'] ) {
-			self::back( array(), 'Ese archivo trae posición media, así que es el informe normal de Rendimiento. Los datos de IA están en Rendimiento > Resultados de búsqueda > IA generativa. El que has subido sirve para el segundo campo.', 'error' );
+			self::back( array(), 'Ese archivo trae posición media, así que es el informe normal de Rendimiento. Sube en el primer campo el del informe de IA generativa. El que has subido sirve para el segundo.', 'error' );
 		}
 		$warnings = array();
 		if ( count( $ai['rows'] ) >= 990 ) {
-			$warnings[] = 'Search Console exporta como máximo 1.000 filas. Es probable que falten páginas: conecta la API para verlas todas.';
+			$warnings[] = 'Search Console exporta como máximo 1.000 filas. Es probable que falten páginas.';
 		}
 		if ( $all && ! array_intersect_key( $ai['rows'], $all['rows'] ) ) {
 			$warnings[] = 'Los dos archivos no comparten ninguna página. Comprueba que son del mismo sitio.';
 		}
 		$host = wp_parse_url( (string) array_key_first( $ai['rows'] ), PHP_URL_HOST );
-		self::finish(
-			$ai['rows'],
-			$all ? $all['rows'] : null,
-			array( 'label' => (string) $host, 'range' => 'Archivo' ),
-			$warnings
-		);
+		$a = TISC_Analyzer::run( $ai['rows'], $all ? $all['rows'] : null, self::options() );
+		if ( ! $a['pages'] ) {
+			self::back( array(), 'No hay páginas con impresiones en respuestas de IA en estos datos.', 'warning' );
+		}
+		$a['warnings'] = array_merge( $warnings, $a['warnings'] );
+		$id            = TISC_Store::save( array( 'label' => (string) $host, 'range' => 'Archivo', 'time' => time() ) + $a );
+		self::back( is_wp_error( $id ) ? array() : array( 'ver' => $id ), is_wp_error( $id ) ? $id : '' );
 	}
 
 	public static function do_delete() {
@@ -217,7 +124,7 @@ class TISC_Admin {
 		self::guard( 'ctas' );
 		update_option( 'tisc_vuela', '1' === self::post( 'vuela' ) ? '1' : '0', false );
 		update_option( 'tisc_servicios', '1' === self::post( 'servicios' ) ? '1' : '0', false );
-		self::back( array( 'tab' => 'conexion' ), 'Guardado.' );
+		self::back( array(), 'Guardado.' );
 	}
 
 	public static function do_csv() {
@@ -272,7 +179,6 @@ class TISC_Admin {
 	}
 
 	public static function page() {
-		$tab = self::get( 'tab' );
 		$ver = self::get( 'ver' );
 		echo '<div class="wrap tisc"><h1>IA sin clic</h1><hr class="wp-header-end">';
 
@@ -283,16 +189,7 @@ class TISC_Admin {
 			printf( '<div class="notice notice-%s"><p>%s</p></div>', esc_attr( $notice[0] ), esc_html( $notice[1] ) );
 		}
 
-		echo '<nav class="nav-tab-wrapper">';
-		foreach ( array( '' => 'Análisis', 'conexion' => 'Conexión' ) as $k => $label ) {
-			$on = ( 'conexion' === $tab ? 'conexion' : '' ) === $k;
-			printf( '<a href="%s" class="nav-tab%s">%s</a>', esc_url( self::url( $k ? array( 'tab' => $k ) : array() ) ), $on ? ' nav-tab-active' : '', esc_html( $label ) );
-		}
-		echo '</nav>';
-
-		if ( 'conexion' === $tab ) {
-			self::screen_connection();
-		} elseif ( $ver ) {
+		if ( $ver ) {
 			$a = TISC_Store::get( $ver );
 			if ( ! $a ) {
 				echo '<p>Ese análisis ya no existe.</p>';
@@ -307,88 +204,72 @@ class TISC_Admin {
 		echo '</div>';
 	}
 
-	private static function connect_button( $label = 'Conectar con Google' ) {
-		printf(
-			'<p><a class="button button-primary button-hero" href="%s">%s</a></p><p class="description">Eliges tu cuenta en Google, aceptas y vuelves aquí. Solo lectura. El permiso pasa por trailseo.com, que no lo guarda, y queda cifrado en tu web.</p>',
-			esc_url( self::action_url( 'connect' ) ),
-			esc_html( $label )
-		);
-	}
-
-	private static function common_fields( $p ) {
+	private static function screen_start() {
+		delete_option( 'tisc_google' ); // Permiso que guardaban las versiones con conexión a Google.
 		?>
-		<details>
-			<summary>Ajustes del cálculo</summary>
-			<p><label for="<?php echo esc_attr( $p ); ?>-min">Impresiones mínimas en IA</label>
-			<input type="number" min="1" name="min_impr" id="<?php echo esc_attr( $p ); ?>-min" value="10" class="small-text">
-			<span class="description">Por debajo, la página queda como «Pocos datos».</span></p>
-			<p><label for="<?php echo esc_attr( $p ); ?>-ref">CTR de referencia (%)</label>
-			<input type="text" inputmode="decimal" name="ref_ctr" id="<?php echo esc_attr( $p ); ?>-ref" value="" class="small-text">
-			<span class="description">Vacío: usa el CTR medio del sitio en IA.</span></p>
+		<p class="tisc-lead">Encuentra las páginas que Google enseña en sus respuestas de IA y que no reciben clics, y qué añadir a cada una para que haya un motivo para entrar.</p>
+		<div class="tisc-cols"><section class="tisc-box">
+			<h2>Sube los listados</h2>
+			<?php self::form( 'run_file', true ); ?>
+			<p><label for="tisc-ai">1. Listado de IA generativa</label>
+			<input type="file" name="file_ai" id="tisc-ai" accept=".xlsx,.csv,.zip" required>
+			<span class="description">Obligatorio. Excel, CSV o ZIP, tal como lo descargas de Search Console.</span></p>
+			<p><label for="tisc-all">2. Listado normal de rendimiento</label>
+			<input type="file" name="file_all" id="tisc-all" accept=".xlsx,.csv,.zip">
+			<span class="description">Opcional. Sirve para comparar el CTR de cada página dentro y fuera de la IA.</span></p>
+			<details>
+				<summary>Ajustes del cálculo</summary>
+				<p><label for="tisc-min">Impresiones mínimas en IA</label>
+				<input type="number" min="1" name="min_impr" id="tisc-min" value="10" class="small-text">
+				<span class="description">Por debajo, la página queda como «Pocos datos».</span></p>
+				<p><label for="tisc-ref">CTR de referencia (%)</label>
+				<input type="text" inputmode="decimal" name="ref_ctr" id="tisc-ref" value="" class="small-text">
+				<span class="description">Vacío: usa el CTR medio del sitio en IA.</span></p>
+			</details>
+			<?php submit_button( 'Analizar' ); ?>
+			</form>
+		</section><section class="tisc-box tisc-help">
+			<h2>Cómo sacar los listados</h2>
+			<h3>1. IA generativa</h3>
+			<ol>
+				<li>Abre <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Search Console</a> y elige tu web.</li>
+				<li>En el menú, entra en <strong>Rendimiento</strong> y abre el informe de <strong>IA generativa</strong> de la Búsqueda.</li>
+				<li>Elige las fechas. Tres meses es un buen punto de partida.</li>
+				<li>Encima del gráfico, deja activados <strong>Clics</strong> e <strong>Impresiones</strong>.</li>
+				<li>En la tabla, abre la pestaña <strong>Páginas</strong>.</li>
+				<li>Arriba a la derecha, pulsa <strong>Exportar</strong> y elige Excel.</li>
+			</ol>
+			<h3>2. Rendimiento normal (opcional)</h3>
+			<p>Repite los pasos en <strong>Rendimiento &gt; Resultados de búsqueda</strong>, con las mismas fechas.</p>
+			<h3>Si algo no sale</h3>
+			<ul>
+				<li><strong>No aparece el informe de IA:</strong> Google solo lo enseña si tu web tiene suficientes impresiones en sus respuestas de IA.</li>
+				<li><strong>Faltan páginas:</strong> Google exporta como máximo 1.000 filas.</li>
+				<li><strong>El archivo da error:</strong> súbelo sin abrirlo ni cambiarlo, y sin comparar fechas.</li>
+			</ul>
+			<p><a href="https://support.google.com/webmasters/answer/16984139?hl=es" target="_blank" rel="noopener">Ayuda de Google sobre este informe</a></p>
+		</section></div>
+		<?php
+		self::saved_table();
+		?>
+		<details class="tisc-links" id="enlaces">
+			<summary>Enlaces dentro del plugin</summary>
+			<?php self::form( 'ctas' ); ?>
+				<p><label><input type="checkbox" name="vuela" value="1" <?php checked( TISC_Formats::show( 'vuela' ) ); ?>> Mostrar Vuela AI en los formatos de vídeo (enlaces de afiliado de TrailSEO)</label></p>
+				<p><label><input type="checkbox" name="servicios" value="1" <?php checked( TISC_Formats::show( 'servicios' ) ); ?>> Mostrar los servicios de TrailSEO</label></p>
+				<p class="description">El plugin no envía datos de tu web a ninguno de los dos.</p>
+				<?php submit_button( 'Guardar', 'secondary' ); ?>
+			</form>
 		</details>
 		<?php
 	}
 
-	private static function screen_start() {
-		echo '<p class="tisc-lead">Encuentra las páginas que Google enseña en sus respuestas de IA y que no reciben clics, y qué añadir a cada una para que haya un motivo para entrar.</p>';
-		echo '<div class="tisc-cols"><section class="tisc-box"><h2>Desde Search Console</h2>';
-		if ( ! TISC_Google::is_connected() ) {
-			echo '<p>Lee todas las páginas, sin el tope de 1.000 filas, y añade el CTR fuera de la IA.</p>';
-			self::connect_button();
-		} else {
-			$sites = TISC_Google::sites();
-			if ( is_wp_error( $sites ) ) {
-				printf( '<p class="tisc-err">%s</p>', esc_html( $sites->get_error_message() ) );
-				if ( 'tisc_grant' === $sites->get_error_code() && 'trailseo' === TISC_Google::settings()['mode'] ) {
-					self::connect_button( 'Conectar de nuevo' );
-				} else {
-					printf( '<p><a class="button" href="%s">Revisar la conexión</a></p>', esc_url( self::url( array( 'tab' => 'conexion' ) ) ) );
-				}
-			} elseif ( ! $sites ) {
-				echo '<p>La cuenta conectada no tiene propiedades verificadas.</p>';
-			} else {
-				self::form( 'run_api' );
-				echo '<p><label for="tisc-site">Propiedad</label><select name="site" id="tisc-site">';
-				$mine = TISC_Google::own_site( $sites );
-				foreach ( $sites as $s ) {
-					printf( '<option value="%s"%s>%s</option>', esc_attr( $s ), selected( $mine, $s, false ), esc_html( $s ) );
-				}
-				echo '</select></p>';
-				?>
-				<p><label for="tisc-days">Periodo</label><select name="days" id="tisc-days">
-					<option value="28">Últimos 28 días</option>
-					<option value="90" selected>Últimos 90 días</option>
-					<option value="0">Todo (desde el 18 de mayo de 2026)</option>
-				</select></p>
-				<p><label for="tisc-type">Superficie</label><select name="type" id="tisc-type">
-					<option value="web">Búsqueda (AI Overviews y AI Mode)</option>
-					<option value="discover">Discover</option>
-				</select></p>
-				<?php
-				self::common_fields( 'api' );
-				submit_button( 'Analizar propiedad' );
-				echo '</form>';
-			}
-		}
-		echo '</section><section class="tisc-box"><h2>Con un archivo exportado</h2>';
-		self::form( 'run_file', true );
-		?>
-			<p><label for="tisc-ai">Informe de IA generativa (obligatorio)</label>
-			<input type="file" name="file_ai" id="tisc-ai" accept=".csv,.zip,.xlsx" required>
-			<span class="description">En Search Console: Rendimiento &gt; Resultados de búsqueda &gt; IA generativa, con Clics e Impresiones activados. Pulsa Exportar.</span></p>
-			<p><label for="tisc-all">Informe normal de Rendimiento (opcional)</label>
-			<input type="file" name="file_all" id="tisc-all" accept=".csv,.zip,.xlsx">
-			<span class="description">Mismas fechas. Añade el CTR de cada página fuera de la IA.</span></p>
-		<?php
-		self::common_fields( 'file' );
-		submit_button( 'Analizar archivo' );
-		echo '</form></section></div>';
-
+	private static function saved_table() {
 		$index = TISC_Store::index();
 		if ( ! $index ) {
 			return;
 		}
-		echo '<h2>Análisis guardados</h2><table class="widefat striped tisc-saved"><thead><tr><th>Sitio</th><th>Datos</th><th>Hecho el</th><th class="num">Páginas en IA</th><th class="num">Sin clics</th><th class="num">Prioridad alta</th><th></th></tr></thead><tbody>';
+		echo '<h2>Análisis guardados</h2><div class="tisc-scroll"><table class="widefat striped tisc-saved"><thead><tr><th>Sitio</th><th>Datos</th><th>Hecho el</th><th class="num">Páginas en IA</th><th class="num">Sin clics</th><th class="num">Prioridad alta</th><th></th></tr></thead><tbody>';
 		foreach ( $index as $id => $i ) {
 			printf(
 				'<tr><td><a href="%s"><strong>%s</strong></a></td><td>%s</td><td>%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td><td><a class="tisc-del" href="%s">Borrar</a></td></tr>',
@@ -402,62 +283,7 @@ class TISC_Admin {
 				esc_url( self::action_url( 'delete', array( 'id' => $id ) ) )
 			);
 		}
-		echo '</tbody></table>';
-	}
-
-	private static function screen_connection() {
-		$s   = TISC_Google::settings();
-		$on  = TISC_Google::is_connected();
-		$own = $on && 'propio' === $s['mode'];
-		echo '<div class="tisc-cols"><section class="tisc-box"><h2>Search Console</h2>';
-		if ( $on ) {
-			printf(
-				'<p>Conectado%s, solo con permiso de lectura.</p><p><a class="button" href="%s">Conectar de nuevo o cambiar de cuenta</a> <a class="button" href="%s">Desconectar</a></p>',
-				$own ? ' con tus credenciales' : '',
-				esc_url( self::action_url( 'connect', $own ? array( 'modo' => 'propio' ) : array() ) ),
-				esc_url( self::action_url( 'disconnect' ) )
-			);
-		} else {
-			self::connect_button();
-		}
-		?>
-		</section><section class="tisc-box">
-			<h2>Enlaces dentro del plugin</h2>
-			<?php self::form( 'ctas' ); ?>
-				<p><label class="tisc-check"><input type="checkbox" name="vuela" value="1" <?php checked( TISC_Formats::show( 'vuela' ) ); ?>> Mostrar Vuela AI en los formatos de vídeo</label>
-				<span class="description">Son enlaces de afiliado de TrailSEO.</span></p>
-				<p><label class="tisc-check"><input type="checkbox" name="servicios" value="1" <?php checked( TISC_Formats::show( 'servicios' ) ); ?>> Mostrar los servicios de TrailSEO</label></p>
-				<p class="description">El plugin no envía datos de tu web a ninguno de los dos.</p>
-				<?php submit_button( 'Guardar', 'secondary' ); ?>
-			</form>
-		</section></div>
-		<details class="tisc-own"<?php echo $own || TISC_Google::has_client() ? ' open' : ''; ?>><summary>Avanzado: usar tus propias credenciales de Google Cloud</summary>
-		<p>Con esta opción el permiso no pasa por trailseo.com. Lleva unos minutos y no hace falta si has conectado con el botón.</p>
-		<div class="tisc-cols"><section class="tisc-box">
-			<h2>1. Crea el acceso en Google Cloud</h2>
-			<ol>
-				<li>En <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud</a>, crea un proyecto y activa la <strong>Google Search Console API</strong>.</li>
-				<li>Configura la pantalla de consentimiento como <strong>Externa</strong> y publica la app. Si la dejas en pruebas, tendrás que reconectar cada 7 días.</li>
-				<li>Crea una credencial <strong>ID de cliente de OAuth</strong> de tipo <strong>Aplicación web</strong>.</li>
-				<li>En «URI de redireccionamiento autorizados», pega esta dirección:
-				<input type="text" readonly class="large-text code" onfocus="this.select()" aria-label="URI de redirección" value="<?php echo esc_attr( TISC_Google::redirect_uri() ); ?>"></li>
-			</ol>
-			<p class="description">El mismo cliente vale para todas tus webs: añade la URI de cada una. Al conectar, Google avisará de que la app no está verificada; es la tuya, así que puedes continuar.</p>
-		</section><section class="tisc-box">
-			<h2>2. Guarda las credenciales y conecta</h2>
-			<?php self::form( 'client' ); ?>
-				<p><label for="tisc-cid">ID de cliente</label><input type="text" name="client_id" id="tisc-cid" class="large-text code" required value="<?php echo esc_attr( $s['client_id'] ); ?>"></p>
-				<p><label for="tisc-sec">Secreto de cliente</label><input type="password" name="client_secret" id="tisc-sec" class="large-text code" autocomplete="new-password" placeholder="<?php echo $s['secret'] ? 'Guardado. Escribe solo si lo cambias' : ''; ?>">
-				<span class="description">Se guarda cifrado con las claves de tu wp-config.php.</span></p>
-				<?php submit_button( 'Guardar credenciales', TISC_Google::has_client() ? 'secondary' : 'primary' ); ?>
-			</form>
-			<?php
-			if ( TISC_Google::has_client() && ! $own ) {
-				printf( '<p><a class="button" href="%s">Conectar con estas credenciales</a></p>', esc_url( self::action_url( 'connect', array( 'modo' => 'propio' ) ) ) );
-			}
-			?>
-		</section></div></details>
-		<?php
+		echo '</tbody></table></div>';
 	}
 
 	private static function services_box( $title, $text ) {
@@ -531,7 +357,7 @@ class TISC_Admin {
 				self::services_box( '¿Te falta tiempo para la página?', 'Un vídeo o una publicación puede traer visitas. Si además quieres que la página dé un motivo para entrar desde la IA, la mejoramos contigo.' );
 			}
 			if ( TISC_Formats::show( 'vuela' ) || TISC_Formats::show( 'servicios' ) ) {
-				printf( '<p class="description">Puedes ocultar estos enlaces en <a href="%s">Conexión</a>.</p>', esc_url( self::url( array( 'tab' => 'conexion' ) ) ) );
+				printf( '<p class="description">Puedes ocultar estos enlaces en <a href="%s">la pantalla inicial</a>.</p>', esc_url( self::url() . '#enlaces' ) );
 			}
 			?>
 		</section>
@@ -541,6 +367,7 @@ class TISC_Admin {
 	private static function screen_result( $id, $a ) {
 		$n    = 'number_format_i18n';
 		$todo = $a['count']['sin_clic'] + $a['count']['ctr_bajo'];
+		printf( '<p><a href="%s">Volver al inicio</a></p>', esc_url( self::url() ) );
 		printf(
 			'<div class="tisc-head"><div><h2>%s</h2><p>%s</p></div><a class="button button-primary" href="%s">Descargar CSV</a></div>',
 			esc_html( $a['label'] ),

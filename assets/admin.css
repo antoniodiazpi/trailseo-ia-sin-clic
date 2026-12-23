@@ -1,4 +1,7 @@
-.tisc-own{max-width:1080px}
+.tisc-scroll{overflow-x:auto}
+.tisc-links{max-width:1080px;margin-top:24px}
+.tisc-help h3{margin:16px 0 4px}
+.tisc-help ul{list-style:disc;padding-left:20px}
 .tisc-lead{font-size:14px;max-width:720px;margin:16px 0}
 .tisc-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;max-width:1080px;margin:16px 0 28px}
 .tisc-box{background:#fff;border:1px solid #c3c4c7;padding:4px 20px 12px}
@@ -46,4 +49,3 @@
 .tisc-box .tisc-pick label{width:100%;margin:0}
 .tisc-box .tisc-pick select{width:auto;flex:1 1 240px}
 .tisc-result-cta{max-width:760px}
-.tisc-box .tisc-check{font-weight:400}
