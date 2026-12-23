@@ -1,0 +1,48 @@
+.tisc-lead{font-size:14px;max-width:720px;margin:16px 0}
+.tisc-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;max-width:1080px;margin:16px 0 28px}
+.tisc-box{background:#fff;border:1px solid #c3c4c7;padding:4px 20px 12px}
+.tisc-box label{display:block;font-weight:600;margin-bottom:4px}
+.tisc-box select,.tisc-box input[type=file]{width:100%;max-width:100%}
+.tisc-box .description{display:block;margin-top:4px}
+.tisc-box .submit{padding:4px 0 0;margin:12px 0 0}
+.tisc summary{cursor:pointer;color:#2271b1;padding:4px 0}
+.tisc-err{color:#b32d2e}
+.tisc-del{color:#b32d2e}
+.tisc .num{text-align:right;font-variant-numeric:tabular-nums}
+.tisc-saved{max-width:1080px}
+.tisc-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:12px}
+.tisc-head h2,.tisc-head p{margin:4px 0}
+.tisc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));background:#fff;border:1px solid #c3c4c7;margin:16px 0 24px}
+.tisc-stats div{padding:14px 16px}
+.tisc-stats dt{color:#50575e}
+.tisc-stats dd{margin:4px 0 0;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.tisc-types{max-width:860px}
+.tisc-types .tisc-ctr{width:34%;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tisc-types .track{display:inline-block;width:calc(100% - 68px);height:8px;background:#f0f0f1;margin-right:10px;vertical-align:middle}
+.tisc-types i{display:block;height:100%;background:#2271b1}
+.tisc-pages .page{width:30%;overflow-wrap:anywhere}
+.tisc-pages small{display:block;color:#50575e;margin-top:3px}
+.tisc-pages .idea{width:32%}
+.tisc-pages .idea strong{display:block}
+.tisc-p{display:inline-block;padding:1px 8px;border-radius:3px;font-weight:600;background:#f0f0f1;color:#3c434a}
+.tisc-p.alta{background:#b32d2e;color:#fff}
+.tisc-p.media{background:#f5e6ab;color:#4a3a00}
+.tisc-how{margin-top:20px;max-width:760px}
+.tisc-how ul{list-style:disc;padding-left:20px}
+@media (max-width:782px){
+.tisc-pages thead{display:none}
+.tisc-pages tr{display:block;padding:8px 0}
+.tisc-pages td{display:inline-block;text-align:left!important}
+.tisc-pages .page,.tisc-pages .idea{display:block;width:auto}
+.tisc-pages td[data-l]::before{content:attr(data-l) " ";color:#50575e}
+.tisc-types .num:nth-child(2),.tisc-types .num:nth-child(5),.tisc-types .track{display:none}
+.tisc-types .tisc-ctr{width:auto}
+}
+.tisc-video-link{display:inline-block;margin-top:4px}
+.tisc-content{max-width:760px;margin-top:12px}
+.tisc-cta{border-top:1px solid #dcdcde;margin-top:16px}
+.tisc-pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tisc-box .tisc-pick label{width:100%;margin:0}
+.tisc-box .tisc-pick select{width:auto;flex:1 1 240px}
+.tisc-result-cta{max-width:760px}
+.tisc-box .tisc-check{font-weight:400}
