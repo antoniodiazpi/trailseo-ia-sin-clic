@@ -1,7 +1,12 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-/** Conexión OAuth con Google y lectura de la API de Search Console. */
+/**
+ * Conexión OAuth con Google y lectura de la API de Search Console.
+ *
+ * Dos modos: «trailseo» (un clic, con la app de TrailSEO a través de su conector)
+ * y «propio» (con un cliente OAuth creado por el usuario).
+ */
 class TISC_Google {
 
 	const OPTION     = 'tisc_google';
@@ -35,7 +40,7 @@ class TISC_Google {
 	}
 
 	public static function settings() {
-		return wp_parse_args( (array) get_option( self::OPTION, array() ), array( 'client_id' => '', 'secret' => '', 'refresh' => '' ) );
+		return wp_parse_args( (array) get_option( self::OPTION, array() ), array( 'client_id' => '', 'secret' => '', 'refresh' => '', 'mode' => 'propio' ) );
 	}
 
 	public static function has_client() {
@@ -44,12 +49,28 @@ class TISC_Google {
 	}
 
 	public static function is_connected() {
-		return self::has_client() && self::settings()['refresh'];
+		$s = self::settings();
+		return $s['refresh'] && ( 'trailseo' === $s['mode'] || self::has_client() );
+	}
+
+	/** Dice si el conector de TrailSEO está en marcha, para no mandar al usuario a una página de error. */
+	public static function connector_ready() {
+		if ( get_transient( 'tisc_connector' ) ) {
+			return true;
+		}
+		$res  = wp_remote_get( TISC_CONNECTOR . 'estado', array( 'timeout' => 8 ) );
+		$data = is_wp_error( $res ) ? null : json_decode( wp_remote_retrieve_body( $res ), true );
+		if ( empty( $data['listo'] ) ) {
+			return false;
+		}
+		set_transient( 'tisc_connector', 1, HOUR_IN_SECONDS );
+		return true;
 	}
 
 	public static function save_client( $id, $secret ) {
 		$s = self::settings();
-		if ( $id !== $s['client_id'] || '' !== $secret ) {
+		// Cambiar las credenciales propias no afecta a una conexión hecha en un clic.
+		if ( 'propio' === $s['mode'] && ( $id !== $s['client_id'] || '' !== $secret ) ) {
 			$s['refresh'] = '';
 			self::forget_cache();
 		}
@@ -65,9 +86,22 @@ class TISC_Google {
 		delete_transient( 'tisc_sites' );
 	}
 
-	public static function auth_url() {
-		$state = wp_generate_password( 32, false );
-		set_transient( 'tisc_state_' . get_current_user_id(), $state, 15 * MINUTE_IN_SECONDS );
+	public static function auth_url( $mode ) {
+		$state    = wp_generate_password( 32, false );
+		$verifier = wp_generate_password( 64, false );
+		set_transient( 'tisc_state_' . get_current_user_id(), array( 'state' => $state, 'verifier' => $verifier, 'mode' => $mode ), 15 * MINUTE_IN_SECONDS );
+		if ( 'trailseo' === $mode ) {
+			// Solo esta web conoce el verificador: sin él, el código de vuelta no sirve de nada.
+			return TISC_CONNECTOR . 'iniciar?' . http_build_query(
+				array(
+					'vuelta' => self::redirect_uri(),
+					'estado' => $state,
+					'reto'   => hash( 'sha256', $verifier ),
+				),
+				'',
+				'&'
+			);
+		}
 		return 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query(
 			array(
 				'client_id'     => self::settings()['client_id'],
@@ -88,16 +122,15 @@ class TISC_Google {
 		$name     = 'tisc_state_' . get_current_user_id();
 		$expected = get_transient( $name );
 		delete_transient( $name );
-		if ( ! $expected || ! hash_equals( $expected, $state ) ) {
+		if ( ! is_array( $expected ) || ! hash_equals( $expected['state'], $state ) ) {
 			return new WP_Error( 'tisc', 'La conexión ha caducado o no salió de esta página. Pulsa Conectar otra vez.' );
 		}
 		$s    = self::settings();
+		$mode = $expected['mode'];
 		$data = self::token_request(
-			array(
-				'code'         => $code,
-				'grant_type'   => 'authorization_code',
-				'redirect_uri' => self::redirect_uri(),
-			)
+			array( 'code' => $code, 'grant_type' => 'authorization_code' )
+			+ ( 'trailseo' === $mode ? array( 'verifier' => $expected['verifier'] ) : array( 'redirect_uri' => self::redirect_uri() ) ),
+			$mode
 		);
 		if ( is_wp_error( $data ) ) {
 			return $data;
@@ -109,18 +142,19 @@ class TISC_Google {
 			return new WP_Error( 'tisc', 'Falta el permiso de Search Console. Conecta otra vez y marca la casilla que lo pide.' );
 		}
 		$s['refresh'] = self::encrypt( $data['refresh_token'] );
+		$s['mode']    = $mode;
 		update_option( self::OPTION, $s, false );
 		self::forget_cache();
 		self::cache_token( $data );
 		return true;
 	}
 
+	/**
+	 * Borra el permiso guardado en esta web. No se revoca en Google: allí la revocación vale para
+	 * toda la app y desconectaría también las demás webs de la misma cuenta.
+	 */
 	public static function disconnect() {
-		$s       = self::settings();
-		$refresh = self::decrypt( $s['refresh'] );
-		if ( $refresh ) {
-			wp_remote_post( 'https://oauth2.googleapis.com/revoke', array( 'body' => array( 'token' => $refresh ), 'timeout' => 10 ) );
-		}
+		$s            = self::settings();
 		$s['refresh'] = '';
 		update_option( self::OPTION, $s, false );
 		self::forget_cache();
@@ -132,7 +166,10 @@ class TISC_Google {
 		}
 	}
 
-	private static function token_request( $body ) {
+	private static function token_request( $body, $mode ) {
+		if ( 'trailseo' === $mode ) {
+			return self::connector_request( $body );
+		}
 		$s      = self::settings();
 		$secret = self::decrypt( $s['secret'] );
 		if ( ! $secret ) {
@@ -152,11 +189,27 @@ class TISC_Google {
 		if ( 200 !== wp_remote_retrieve_response_code( $res ) || ! is_array( $data ) ) {
 			$err = is_array( $data ) && isset( $data['error'] ) ? (string) $data['error'] : 'sin detalle';
 			if ( 'invalid_grant' === $err ) {
-				return new WP_Error( 'tisc', 'El permiso de Google ha caducado. Conecta de nuevo. Si te pasa cada 7 días, la app de Google Cloud sigue «En pruebas»: publícala.' );
+				return new WP_Error( 'tisc_grant', 'El permiso de Google ha caducado. Conecta de nuevo. Si te pasa cada 7 días, la app de Google Cloud sigue «En pruebas»: publícala.' );
 			}
 			return new WP_Error( 'tisc', 'Google ha rechazado la conexión: ' . $err . '. Revisa el ID, el secreto y la URI de redirección.' );
 		}
 		return $data;
+	}
+
+	/** El conector añade el secreto de la app de TrailSEO y habla con Google. No guarda el permiso. */
+	private static function connector_request( $body ) {
+		$res = wp_remote_post( TISC_CONNECTOR . 'token', array( 'timeout' => 30, 'body' => $body ) );
+		if ( is_wp_error( $res ) ) {
+			return new WP_Error( 'tisc', 'No se puede contactar con el conector de TrailSEO. Prueba dentro de unos minutos. ' . $res->get_error_message() );
+		}
+		$data = json_decode( wp_remote_retrieve_body( $res ), true );
+		if ( 200 === wp_remote_retrieve_response_code( $res ) && ! empty( $data['access_token'] ) ) {
+			return $data;
+		}
+		if ( 'invalid_grant' === ( $data['error'] ?? '' ) ) {
+			return new WP_Error( 'tisc_grant', 'El permiso de Google ha caducado o se ha retirado. Conecta de nuevo.' );
+		}
+		return new WP_Error( 'tisc', 'El conector de TrailSEO no ha podido completar la petición. Prueba dentro de unos minutos.' );
 	}
 
 	private static function access_token() {
@@ -164,11 +217,12 @@ class TISC_Google {
 		if ( $token ) {
 			return $token;
 		}
-		$refresh = self::decrypt( self::settings()['refresh'] );
+		$s       = self::settings();
+		$refresh = self::decrypt( $s['refresh'] );
 		if ( ! $refresh ) {
-			return new WP_Error( 'tisc', 'Search Console no está conectado.' );
+			return new WP_Error( 'tisc_grant', 'No se puede leer el permiso guardado (suele pasar al cambiar las claves de wp-config.php). Conecta de nuevo.' );
 		}
-		$data = self::token_request( array( 'grant_type' => 'refresh_token', 'refresh_token' => $refresh ) );
+		$data = self::token_request( array( 'grant_type' => 'refresh_token', 'refresh_token' => $refresh ), $s['mode'] );
 		if ( is_wp_error( $data ) ) {
 			return $data;
 		}
@@ -176,7 +230,7 @@ class TISC_Google {
 		return $data['access_token'] ?? new WP_Error( 'tisc', 'Google no ha devuelto un token válido.' );
 	}
 
-	private static function call( $path, $body = null ) {
+	private static function call( $path, $body = null, $retry = true ) {
 		$token = self::access_token();
 		if ( is_wp_error( $token ) ) {
 			return $token;
@@ -198,6 +252,9 @@ class TISC_Google {
 		if ( 200 !== $code ) {
 			if ( 401 === $code ) {
 				delete_transient( 'tisc_token' );
+				if ( $retry ) {
+					return self::call( $path, $body, false ); // Con un token recién renovado.
+				}
 			}
 			$msg = is_array( $data ) && isset( $data['error']['message'] ) ? $data['error']['message'] : 'sin detalle';
 			return new WP_Error( 'tisc', sprintf( 'Search Console ha respondido con error %d: %s', $code, $msg ) );
@@ -224,6 +281,34 @@ class TISC_Google {
 		sort( $sites );
 		set_transient( 'tisc_sites', $sites, 10 * MINUTE_IN_SECONDS );
 		return $sites;
+	}
+
+	/** Propiedad que corresponde a este WordPress, o '' si no hay ninguna. La de dominio va antes que la de URL. */
+	public static function own_site( $sites ) {
+		$home = trailingslashit( home_url() );
+		$host = preg_replace( '/^www\./', '', strtolower( (string) wp_parse_url( $home, PHP_URL_HOST ) ) );
+		$best = '';
+		$top  = 0;
+		foreach ( $sites as $s ) {
+			$points = 0;
+			if ( 0 === strpos( $s, 'sc-domain:' ) ) {
+				$domain = substr( $s, 10 );
+				if ( $domain === $host ) {
+					$points = 4;
+				} elseif ( substr( $host, -strlen( '.' . $domain ) ) === '.' . $domain ) {
+					$points = 1; // Este WordPress está en un subdominio.
+				}
+			} elseif ( $s === $home ) {
+				$points = 3;
+			} elseif ( TISC_Analyzer::is_local( $s ) ) {
+				$points = 2;
+			}
+			if ( $points > $top ) {
+				$top  = $points;
+				$best = $s;
+			}
+		}
+		return $best;
 	}
 
 	/** Fechas del periodo. Los datos definitivos de Google llegan con unos tres días de retraso. */
